@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Scene from './Scene'
-import { config as C } from './config'
+import { config as C, resolvePhoto } from './config'
 import { initScroll, scroll } from './scroll'
 
 const fmt = (s) => s.replaceAll('{him}', C.him).replaceAll('{her}', C.her)
@@ -89,24 +89,66 @@ function Counter() {
   )
 }
 
-function Chapters({ onZoom }) {
+function Chapters({ onOpenPhoto }) {
   return (
     <section className="sec chapters">
       <h2 className="rv">Our journey</h2>
       <div className="timeline">
-        {C.timeline.map((c, i) => (
-          <div key={i} className={`chap rv ${i % 2 ? 'rev' : ''}`}>
-            <Tilt className="chap-media" onClick={() => onZoom({ src: C.photos[c.photo], title: c.title, date: c.date })}>
-              <img src={C.photos[c.photo]} alt={c.title} />
-              <span className="zoom-hint">Tap to view</span>
-            </Tilt>
-            <div className="chap-copy">
-              <small>{c.date}</small>
-              <h3>{c.title}</h3>
-              <p>{c.text}</p>
+        {C.timeline.map((c, i) => {
+          const src = resolvePhoto(c.photo)
+          const idx = C.photos.indexOf(src)
+          return (
+            <div key={i} className={`chap rv ${i % 2 ? 'rev' : ''}`}>
+              <Tilt
+                className="chap-media"
+                onClick={() => onOpenPhoto(idx >= 0 ? idx : 0)}
+              >
+                <img src={src} alt={c.title} />
+                <span className="zoom-hint">Tap to view</span>
+              </Tilt>
+              <div className="chap-copy">
+                <small>{c.date}</small>
+                <h3>{c.title}</h3>
+                <p>{c.text}</p>
+              </div>
             </div>
-          </div>
-        ))}
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+function GallerySection({ galleryPaused, onTogglePause, onSpin, onOpenAll, onOpenPhoto }) {
+  return (
+    <section className="sec gal">
+      <div className="gal-head">
+        <h2 className="rv">Turn around, my love</h2>
+        <p className="soft rv">every moment of us, orbiting you ✨ · tap any photo</p>
+      </div>
+      <div className="gal-dock rv">
+        <div className="gal-controls">
+          <button className="gal-btn" onClick={() => onSpin(0.6)} aria-label="Spin gallery left">‹</button>
+          <button className="gal-btn gal-btn-wide" onClick={onTogglePause}>
+            {galleryPaused ? '▶ Resume orbit' : '⏸ Pause orbit'}
+          </button>
+          <button className="gal-btn" onClick={() => onSpin(-0.6)} aria-label="Spin gallery right">›</button>
+          <button className="gal-btn gal-btn-accent" onClick={onOpenAll}>
+            ✨ All {C.photos.length} photos
+          </button>
+        </div>
+        <div className="gal-strip" role="list" aria-label="Photo memories strip">
+          {C.photos.map((src, i) => (
+            <button
+              key={src}
+              className="gal-thumb"
+              onClick={() => onOpenPhoto(i)}
+              aria-label={`View memory ${i + 1}`}
+            >
+              <img src={src} alt={`Memory ${i + 1}`} loading="lazy" />
+            </button>
+          ))}
+        </div>
       </div>
     </section>
   )
@@ -136,26 +178,72 @@ function Reasons() {
   )
 }
 
-function Letter() {
-  const full = fmt(C.letter), ref = useRef()
+function parseLetterSegments(raw) {
+  const parts = []
+  const re = /<strong>([\s\S]*?)<\/strong>/g
+  let last = 0
+  for (const m of raw.matchAll(re)) {
+    if (m.index > last) parts.push({ text: raw.slice(last, m.index), bold: false })
+    parts.push({ text: m[1], bold: true })
+    last = m.index + m[0].length
+  }
+  if (last < raw.length) parts.push({ text: raw.slice(last), bold: false })
+  return parts
+}
+
+function Letter({ ready }) {
+  const segments = useMemo(() => parseLetterSegments(fmt(C.letter)), [])
+  const totalLen = useMemo(() => segments.reduce((s, seg) => s + seg.text.length, 0), [segments])
+  const ref = useRef()
   const [n, setN] = useState(0), [go, setGo] = useState(false)
   useEffect(() => {
-    const io = new IntersectionObserver(([e]) => e.isIntersecting && setGo(true), { threshold: 0.35 })
-    io.observe(ref.current); return () => io.disconnect()
-  }, [])
+    if (!ready) {
+      setGo(false)
+      setN(0)
+      return
+    }
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (e.intersectionRatio >= 0.12) setGo(true)
+        else if (!e.isIntersecting) {
+          setGo(false)
+          setN(0)
+        }
+      },
+      { threshold: [0, 0.12] },
+    )
+    io.observe(ref.current)
+    return () => io.disconnect()
+  }, [ready])
   useEffect(() => {
     if (!go) return
-    const i = setInterval(() => setN((v) => (v >= full.length ? (clearInterval(i), v) : v + 1)), 28)
+    const i = setInterval(() => setN((v) => (v >= totalLen ? (clearInterval(i), v) : v + 1)), 18)
     return () => clearInterval(i)
-  }, [go, full])
-  const done = n >= full.length
+  }, [go, totalLen])
+  const done = n >= totalLen
+  let rem = n
+  const visible = segments.map((seg, idx) => {
+    if (rem <= 0) return null
+    const take = Math.min(seg.text.length, rem)
+    rem -= take
+    const chunk = seg.text.slice(0, take)
+    return seg.bold ? <strong key={idx}>{chunk}</strong> : <span key={idx}>{chunk}</span>
+  })
+  let skip = n
+  const hidden = segments.map((seg, idx) => {
+    const start = Math.min(seg.text.length, skip)
+    skip -= start
+    const chunk = seg.text.slice(start)
+    if (!chunk) return null
+    return seg.bold ? <strong key={idx}>{chunk}</strong> : <span key={idx}>{chunk}</span>
+  })
   return (
     <section className="sec">
       <div className="letter rv" ref={ref}>
         <p>
-          {full.slice(0, n)}
+          {visible}
           {!done && go && <span className="caret" aria-hidden="true" />}
-          <span style={{ opacity: 0 }}>{full.slice(n)}</span>
+          <span style={{ opacity: 0 }}>{hidden}</span>
         </p>
         <div className={`sign script ${done ? 'show' : ''}`}>Forever yours, {C.her}</div>
       </div>
@@ -225,9 +313,31 @@ function Finale({ celebrated, onCelebrate }) {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('anniv-theme') === 'light' ? 'light' : 'dark' } catch { return 'dark' }
+  })
   const [on, setOn] = useState(false)
   const [celebrated, setCelebrated] = useState(false)
-  const [zoomed, setZoomed] = useState(null)
+  const [zoomIdx, setZoomIdx] = useState(null)
+  const [showAll, setShowAll] = useState(false)
+  const [galleryPaused, setGalleryPaused] = useState(false)
+  const [galleryOffset, setGalleryOffset] = useState(0)
+  const [dismissRotate, setDismissRotate] = useState(false)
+  const touchStartX = useRef(null)
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem('anniv-theme', theme) } catch {}
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#fdf8f3' : '#070b1a')
+  }, [theme])
+
+  const timelineMeta = useMemo(() => {
+    const map = new Map()
+    C.timeline.forEach((c) => map.set(resolvePhoto(c.photo), { title: c.title, date: c.date }))
+    return map
+  }, [])
+
   const gateBits = useMemo(
     () => Array.from({ length: 18 }, (_, i) => ({
       left: `${5 + ((i * 53) % 90)}%`,
@@ -237,24 +347,69 @@ export default function App() {
       char: i % 3 === 0 ? '✨' : i % 3 === 1 ? '💖' : '🌸',
     })), [])
 
+  const stepPhoto = useCallback((delta) => {
+    setZoomIdx((curr) => {
+      if (curr === null) return null
+      const len = C.photos.length
+      return (curr + delta + len) % len
+    })
+  }, [])
+
   useEffect(initScroll, [])
-  useEffect(() => { document.body.style.overflow = on && !zoomed ? '' : 'hidden' }, [on, zoomed])
+  useEffect(() => {
+    document.body.style.overflow = on && zoomIdx === null && !showAll ? '' : 'hidden'
+  }, [on, zoomIdx, showAll])
+
   useEffect(() => {
     const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && e.target.classList.add('in')), { threshold: 0.16 })
     document.querySelectorAll('.rv').forEach((el) => io.observe(el))
     return () => io.disconnect()
   }, [])
+
   useEffect(() => {
-    if (!zoomed) return
-    const onKey = (e) => e.key === 'Escape' && setZoomed(null)
+    if (zoomIdx === null && !showAll) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        if (zoomIdx !== null) setZoomIdx(null)
+        else setShowAll(false)
+      } else if (zoomIdx !== null && e.key === 'ArrowLeft') {
+        stepPhoto(-1)
+      } else if (zoomIdx !== null && e.key === 'ArrowRight') {
+        stepPhoto(1)
+      }
+    }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
-  }, [zoomed])
+  }, [zoomIdx, showAll, stepPhoto])
+
+  const openPhoto = useCallback((idx) => {
+    if (!on) return
+    setZoomIdx(idx)
+  }, [on])
+
+  const currentSrc = zoomIdx !== null ? C.photos[zoomIdx] : null
+  const currentMeta = currentSrc ? timelineMeta.get(currentSrc) : null
 
   return (
     <>
-      <Scene celebrate={celebrated} />
+      <Scene
+        celebrate={celebrated}
+        theme={theme}
+        galleryOffset={galleryOffset}
+        galleryPaused={galleryPaused}
+        onSelectPhoto={(idx) => {
+          if (on && zoomIdx === null && !showAll) setZoomIdx(idx)
+        }}
+      />
       <ScrollProgress />
+      <button
+        className="theme-toggle"
+        onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+      >
+        <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
+        <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+      </button>
       <div className={`gate ${on ? 'gone' : ''}`}>
         <div className="gate-ambient" aria-hidden="true">
           {gateBits.map((g, i) => (
@@ -266,33 +421,102 @@ export default function App() {
           <div className="pulse">💌</div>
         </div>
         <p className="script big">A little surprise, just for you…</p>
-        <button className="btn btn-glow" onClick={() => { scrollTo(0, 0); setOn(true) }}>Open</button>
+        <button
+          className="btn btn-glow"
+          onClick={() => {
+            window.scrollTo({ top: 0, behavior: 'instant' })
+            setOn(true)
+            screen.orientation?.lock?.('landscape').catch(() => {})
+          }}
+        >
+          Open
+        </button>
       </div>
+      {!dismissRotate && (
+        <div className="rotate-overlay" role="dialog" aria-live="polite" aria-label="Rotate device to landscape">
+          <div className="rotate-phone" aria-hidden="true">📱</div>
+          <h2 className="rotate-title">Rotate to Landscape</h2>
+          <p className="rotate-sub">
+            Turn on <strong>Auto-Rotate</strong> and tilt your phone sideways for the best 3D experience ✨
+          </p>
+          <button className="rotate-skip" onClick={() => setDismissRotate(true)}>
+            Continue in portrait
+          </button>
+        </div>
+      )}
       <main>
         <section className={`sec hero ${on ? 'show' : ''}`}>
-          <p className="kicker">10 · 12 · 2025</p>
-          <h1 className="grad">Happy 1st Anniversary</h1>
-          <p className="script big hero-name">{C.him}</p>
+          <div className="hero-card">
+            <p className="kicker">10 · 12 · 2025</p>
+            <h1 className="grad">Happy 1st Anniversary</h1>
+            <p className="script big hero-name">{C.him}</p>
+          </div>
           <div className="cue">scroll ↓</div>
         </section>
         <Counter />
-        <Chapters onZoom={setZoomed} />
-        <section className="sec gal">
-          <h2 className="rv">Turn around, my love</h2>
-          <p className="soft rv">every moment of us, orbiting you ✨</p>
-        </section>
-        <Reasons />
-        <Letter />
+        <Chapters onOpenPhoto={openPhoto} />
+        <GallerySection
+          galleryPaused={galleryPaused}
+          onTogglePause={() => setGalleryPaused((p) => !p)}
+          onSpin={(delta) => setGalleryOffset((o) => o + delta)}
+          onOpenAll={() => setShowAll(true)}
+          onOpenPhoto={openPhoto}
+        />
+        {/* <Reasons /> */}
+        <Letter ready={on} />
         <Finale celebrated={celebrated} onCelebrate={() => setCelebrated(true)} />
       </main>
-      {zoomed && (
-        <div className="lightbox" onClick={() => setZoomed(null)} role="dialog" aria-modal="true" aria-label={zoomed.title}>
+
+      {showAll && (
+        <div className="gal-modal" onClick={() => setShowAll(false)} role="dialog" aria-modal="true" aria-label="All our photos">
+          <div className="gal-modal-in" onClick={(e) => e.stopPropagation()}>
+            <div className="gal-modal-head">
+              <div>
+                <h3>All Our Moments</h3>
+                <p className="soft">{C.photos.length} memories · tap any photo to view</p>
+              </div>
+              <button className="lightbox-close static-close" onClick={() => setShowAll(false)} aria-label="Close gallery">×</button>
+            </div>
+            <div className="gal-grid">
+              {C.photos.map((src, i) => {
+                const meta = timelineMeta.get(src)
+                return (
+                  <button key={src} className="gal-card" onClick={() => setZoomIdx(i)}>
+                    <img src={src} alt={meta?.title ?? `Memory ${i + 1}`} loading="lazy" />
+                    <span className="gal-card-badge">{meta ? meta.title : `#${i + 1}`}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {zoomIdx !== null && currentSrc && (
+        <div
+          className="lightbox"
+          onClick={() => setZoomIdx(null)}
+          onTouchStart={(e) => { touchStartX.current = e.touches[0].clientX }}
+          onTouchEnd={(e) => {
+            if (touchStartX.current === null) return
+            const dx = e.changedTouches[0].clientX - touchStartX.current
+            touchStartX.current = null
+            if (Math.abs(dx) > 45) stepPhoto(dx > 0 ? -1 : 1)
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={currentMeta?.title ?? `Memory ${zoomIdx + 1}`}
+        >
           <div className="lightbox-in" onClick={(e) => e.stopPropagation()}>
-            <button className="lightbox-close" onClick={() => setZoomed(null)} aria-label="Close">×</button>
-            <img src={zoomed.src} alt={zoomed.title} />
+            <button className="lightbox-close" onClick={() => setZoomIdx(null)} aria-label="Close">×</button>
+            <div className="lightbox-stage">
+              <button className="lightbox-nav prev" onClick={() => stepPhoto(-1)} aria-label="Previous photo">‹</button>
+              <img src={currentSrc} alt={currentMeta?.title ?? `Memory ${zoomIdx + 1}`} />
+              <button className="lightbox-nav next" onClick={() => stepPhoto(1)} aria-label="Next photo">›</button>
+            </div>
             <div className="lightbox-cap">
-              <small>{zoomed.date}</small>
-              <span>{zoomed.title}</span>
+              <small>{currentMeta ? currentMeta.date : `Memory ${zoomIdx + 1} of ${C.photos.length}`}</small>
+              <span>{currentMeta ? currentMeta.title : `${C.her} & ${C.him}`}</span>
             </div>
           </div>
         </div>
