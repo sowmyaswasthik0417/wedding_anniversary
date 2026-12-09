@@ -295,7 +295,7 @@ function Finale({ celebrated, onCelebrate }) {
             </span>
           ))}
           <h1 className="grad">Happy 1st Anniversary</h1>
-          <p className="script big">I love you, {C.him}</p>
+          <p className="script big">I love you, Swasthik</p>
           <p className="soft">Now come here — a real hug is waiting 🤍</p>
         </div>
       )}
