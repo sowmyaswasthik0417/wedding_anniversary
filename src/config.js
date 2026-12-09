@@ -28,7 +28,7 @@ export const resolvePhoto = (ref) => {
 // ✏️ EDIT EVERYTHING HERE — names, dates, words. Use {him} and {her} inside texts.
 export const config = {
   her: 'Sowmya',
-  him: 'Swasthik',
+  him: 'Love',
   weddingDate: '2025-12-10T00:00:00',
   anniversary: '2025-12-10T00:00:00',
   firstConnect: '2021-02-24T00:00:00',
